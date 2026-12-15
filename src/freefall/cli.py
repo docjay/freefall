@@ -74,6 +74,8 @@ def _key_vendor(spec: str) -> str | None:
         "whisper-local",
         "chatgpt",
         "codex",
+        "copilot",
+        "github-copilot",
         "parakeet",
         "canary",
         "whisper",
@@ -544,6 +546,27 @@ def chatgpt_plan_check(cfg: Config, find=None, status=None) -> tuple[str, str | 
     return line, fix
 
 
+def copilot_plan_check(cfg: Config, find=None) -> tuple[str, str | None]:
+    """(status line, fix or None) for the GitHub Copilot plan. Only looks for
+    the CLI: Copilot has no sign-in status command, so sign-in is checked on
+    the first turn, and Copilot's credentials are never read."""
+    from .providers import copilot
+
+    exe = (find or copilot.find_copilot)(cfg)
+    selected = split_spec(cfg.provider)[0] in ("copilot", "github-copilot")
+    if not exe:
+        if copilot.ownership_issue():
+            line = "Copilot CLI lookup skipped (file ownership checks unavailable on this platform)"
+            fix = "Freefall cannot verify Copilot CLI file ownership. Choose another provider."
+            return line, fix if selected else None
+        return (
+            "Copilot CLI not found (optional: lets Freefall use your GitHub Copilot plan, provider copilot:)",
+            copilot.INSTALL_HINT if selected else None,
+        )
+    line = f"Copilot CLI at {exe}" + ("; selected" if selected else "; use it with --provider copilot:")
+    return line + f" (sign-in is checked on the first turn; if it fails: {copilot.SIGN_IN_HINT})", None
+
+
 def _port_open(host: str, port: int) -> bool:
     import socket
 
@@ -613,6 +636,8 @@ def cmd_doctor(args) -> int:
     print(f"Voice (speech-to-text): {voice_line}")
     plan_line, plan_fix = chatgpt_plan_check(cfg)
     print(f"ChatGPT plan: {plan_line}")
+    copilot_line, copilot_fix = copilot_plan_check(cfg)
+    print(f"Copilot plan: {copilot_line}")
     keys = {v for v in KEY_ENV_FOR if cfg.api_key(v)}
     up = _local_up(local)
     if "signed in with ChatGPT" in plan_line:
@@ -624,6 +649,8 @@ def cmd_doctor(args) -> int:
         fixes.append(voice_fix)
     if plan_fix:
         fixes.append(plan_fix)
+    if copilot_fix:
+        fixes.append(copilot_fix)
     for note in doctor_notes(cfg):
         print(f"\nNote: {note}")
     if not fixes:

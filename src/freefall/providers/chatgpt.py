@@ -204,19 +204,20 @@ def _path_dirs(env: dict[str, str]) -> list[str]:
     return out
 
 
-def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
-    """Absolute path to the user's Codex CLI, or None. Looks only; never installs.
+def find_trusted_cli(
+    name: str, explicit: str = "", env: dict[str, str] | None = None, home: Path | None = None
+) -> str | None:
+    """Absolute path to the user's `name` CLI, or None. Looks only; never installs.
 
-    An explicit `codex_bin` / FREEFALL_CODEX_BIN must be an absolute path to
-    a trusted executable, and nothing else is tried. Otherwise the usual install
-    folders come first, then absolute PATH folders (empty, relative and
-    current-folder entries are skipped). Every candidate must pass
-    `trusted_executable`. Callers keep the returned path and use it for every
-    Codex command they run."""
+    An explicit path must be an absolute path to a trusted executable, and
+    nothing else is tried. Otherwise the usual install folders come first, then
+    absolute PATH folders (empty, relative and current-folder entries are
+    skipped). Every candidate must pass `trusted_executable`. Callers keep the
+    returned path and use it for every command they run."""
     if ownership_issue():
         return None
     env = os.environ if env is None else env
-    explicit = (getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or "").strip()
+    explicit = (explicit or "").strip()
     if explicit:
         p = os.path.expanduser(explicit)
         return trusted_executable(p) if os.path.isabs(p) else None
@@ -225,10 +226,18 @@ def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path
         if folder in seen or not _safe_owner(Path(folder)):
             continue
         seen.add(folder)
-        found = trusted_executable(os.path.join(folder, "codex"))
+        found = trusted_executable(os.path.join(folder, name))
         if found:
             return found
     return None
+
+
+def find_codex(config: Any = None, env: dict[str, str] | None = None, home: Path | None = None) -> str | None:
+    """Absolute path to the user's Codex CLI (`find_trusted_cli`), or None.
+    An explicit `codex_bin` / FREEFALL_CODEX_BIN is the only candidate when set."""
+    env = os.environ if env is None else env
+    explicit = getattr(config, "codex_bin", "") or env.get("FREEFALL_CODEX_BIN") or ""
+    return find_trusted_cli("codex", explicit, env, home)
 
 
 # Environment the Codex CLI gets: what it needs to run and reach the network,
@@ -437,10 +446,12 @@ def _kill_leftovers() -> None:
 
 
 class ProcessTransport(Transport):
-    """Runs the Codex CLI as a child process and speaks JSON-RPC on its stdio."""
+    """Runs an agent CLI as a child process and speaks JSON-RPC on its stdio."""
 
-    def __init__(self, argv: list[str], cwd: str | None = None, env: dict[str, str] | None = None):
-        self.argv, self.cwd = argv, cwd
+    def __init__(
+        self, argv: list[str], cwd: str | None = None, env: dict[str, str] | None = None, label: str = "Codex CLI"
+    ):
+        self.argv, self.cwd, self.label = argv, cwd, label
         self.env = child_env(argv[0]) if env is None else env
         self.proc: asyncio.subprocess.Process | None = None
         self._err: deque[str] = deque(maxlen=20)
@@ -458,7 +469,7 @@ class ProcessTransport(Transport):
                 limit=32 * 1024 * 1024,
             )
         except OSError as exc:
-            raise ProviderError(f"could not start the Codex CLI ({exc.strerror or exc})") from exc
+            raise ProviderError(f"could not start the {self.label} ({exc.strerror or exc})") from exc
         _LIVE_PIDS.add(self.proc.pid)
         self._err_task = asyncio.create_task(self._drain_stderr())
 
@@ -472,12 +483,12 @@ class ProcessTransport(Transport):
 
     async def send(self, msg: dict) -> None:
         if not self.proc or not self.proc.stdin or self.proc.stdin.is_closing():
-            raise ProviderError("the Codex CLI is not running")
+            raise ProviderError(f"the {self.label} is not running")
         self.proc.stdin.write((json.dumps(msg, separators=(",", ":")) + "\n").encode())
         try:
             await self.proc.stdin.drain()
         except (BrokenPipeError, ConnectionResetError) as exc:
-            raise ProviderError("the Codex CLI closed its input") from exc
+            raise ProviderError(f"the {self.label} closed its input") from exc
 
     async def recv(self) -> dict | None:
         assert self.proc and self.proc.stdout

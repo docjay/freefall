@@ -11,6 +11,7 @@ public enum Disclosure {
         case "openrouter": return "OpenRouter"
         case "openai", "openai-realtime", "realtime": return "OpenAI"
         case "chatgpt", "codex": return "OpenAI"  // ChatGPT plan: screenshots go to OpenAI through the Codex CLI
+        case "copilot", "github-copilot": return "GitHub"  // Copilot plan: screenshots go to GitHub through the Copilot CLI
         case "anthropic": return "Anthropic"
         case "gemini", "gemini-live", "gemini-computer-use": return "Google"
         case "deepseek": return "DeepSeek"
