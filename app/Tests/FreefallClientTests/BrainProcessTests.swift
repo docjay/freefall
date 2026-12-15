@@ -156,6 +156,35 @@ import Testing
         b.stop()
     }
 
+    /// Opens a BrainConnection and waits for open or close.
+    func handshake(port: Int, secret: Data?) -> (opened: Bool, why: String?) {
+        let c = BrainConnection(url: URL(string: "ws://127.0.0.1:\(port)/v1/session")!)
+        c.brainSecret = secret
+        let lock = NSLock()
+        var result: (Bool, String?)?
+        c.onOpen = { lock.withLock { result = result ?? (true, nil) } }
+        c.onClose = { why in lock.withLock { result = result ?? (false, why) } }
+        c.connect()
+        let deadline = Date().addingTimeInterval(10)
+        while lock.withLock({ result }) == nil, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        c.close()
+        return lock.withLock { result } ?? (false, "timeout")
+    }
+
+    @Test(.enabled(if: BrainProcessTests.hasVenv)) func onlyTheBrainWeStartedPassesTheHandshake() throws {
+        let b = repoBrain("auth")
+        let port = freePort()
+        #expect(b.start(host: "127.0.0.1", port: port, providerSpec: "fake:demo", keys: [:]) == .started, "log: \(b.logTail())")
+        let secret = try #require(b.secret)
+        #expect(handshake(port: port, secret: secret).opened)
+        let wrong = handshake(port: port, secret: BrainAuth.newSecret())
+        #expect(!wrong.opened && wrong.why == BrainConnection.impostor)
+        b.stop()
+        #expect(b.secret == nil)
+    }
+
     @Test(.enabled(if: BrainProcessTests.hasVenv)) func changedKeyRestartsOurBrain() throws {
         let b = repoBrain("restart")
         let port = freePort()

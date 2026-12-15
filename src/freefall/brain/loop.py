@@ -245,6 +245,7 @@ class Brain:
         self._focus: dict | None = None  # planned keyboard focus, None = unknown
         self._client_stale = False  # a line planned this turn moves focus: the client's report is old
         self._planned_held: set[str] = set()  # keys held once the planned lines have run
+        self._planned_app: str | None = None  # what an `open` line planned this turn brings forward
         self._hold_points: dict[int, tuple[int, int] | None] = {}  # id(hold mouse line) -> where it presses
         self._held_at: tuple[int, int] | None = None  # where the held mouse button went down
         self._focus_moved_t = 0.0  # monotonic time the last focus-moving line ran
@@ -531,9 +532,14 @@ class Brain:
         - press or hold of Space or Return, and typing a space or line break:
           the focused element (`_focused`).
         held: keys a `hold` line before this one keeps down, so `hold cmd`
-        then `press return` is checked as Cmd+Return."""
+        then `press return` is checked as Cmd+Return.
+        app: where input lands: what an earlier `open` line this turn brings
+        forward, else the target or reported frontmost app."""
         v, a = cmd.verb, cmd.args
         held = frozenset(self._planned_held)
+        app = self._planned_app or self.notes_app()
+        if v == "open":
+            self._planned_app = a["text"]
         out: list[dict | None] = []
         focus_key = (v == "press" and bool(set(a["keys"]) & FOCUS_KEYS)) or (v == "hold" and a.get("key") in FOCUS_KEYS)
         if v in ("click", "double") and "x" in a:
@@ -581,7 +587,7 @@ class Brain:
                 self._focus = el if el and el.get("role") in TEXT_ROLES else None
             else:
                 self._focus = None
-        return {"targets": targets, "held": held}
+        return {"targets": targets, "held": held, "app": app}
 
     async def _let_go_before_exit(self, why: str) -> None:
         """A run is ending (done, early done, max turns, timeout, an
@@ -928,6 +934,7 @@ class Brain:
         # their time against the client's reports instead.
         self._client_stale = False
         self._planned_held = set(self.gate.held)
+        self._planned_app = None
         table = self.table
         request_t = self.clock.now()
         obs_t = max(frame.t, frame.meta.get("verified_t", frame.t))

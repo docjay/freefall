@@ -351,3 +351,24 @@ def test_voice_that_stays_on_this_mac_is_never_moved_to_deepseek(monkeypatch):
     cfg = Config(provider="deepseek:deepseek-flash", decider="local")
     serve_notes(cfg)
     assert cfg.stt == Config().stt
+
+
+def test_serve_started_by_the_app_reads_its_secret_before_listening(monkeypatch, capsys):
+    import io
+
+    import freefall.server as server
+
+    got = {}
+
+    async def fake_serve(host, port, cfg, secret=None):
+        got["secret"] = secret
+
+    monkeypatch.setattr(server, "serve", fake_serve)
+    monkeypatch.setenv("FREEFALL_BRAIN_AUTH", "stdin")
+    monkeypatch.delenv("FREEFALL_EXIT_WITH_APP", raising=False)
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"cd" * 32 + b"\n")))
+    assert main(["serve", "--port", "8799", "--provider", "fake:demo"]) in (None, 0)
+    assert got["secret"] == b"\xcd" * 32
+    monkeypatch.setattr("sys.stdin", io.TextIOWrapper(io.BytesIO(b"nope\n")))
+    assert main(["serve", "--port", "8799", "--provider", "fake:demo"]) == 2
+    assert "brain secret" in capsys.readouterr().err

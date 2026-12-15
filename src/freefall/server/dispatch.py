@@ -104,7 +104,7 @@ class WireGate(SafetyGate):
         target = (
             verdict.reason.removeprefix("target is ")
             if verdict.reason.startswith("target is ")
-            else (verdict.reason if verdict.reason.startswith("the focused element") else "")
+            else (verdict.reason if verdict.reason.startswith(("the focused element", "runs a command in ")) else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
         approved = await s.request(

@@ -175,10 +175,52 @@ def ws_logger() -> logging.Logger:
     return log
 
 
-async def serve(host, port, cfg):
+PROOF_LABEL = b"freefall brain proof v1\n"
+CHALLENGE_HEADER = "X-Freefall-Challenge"
+PROOF_HEADER = "X-Freefall-Proof"
+
+
+def brain_proof(secret: bytes, challenge: str) -> str:
+    """What this brain answers to the app's handshake challenge. Only the brain
+    the app started knows `secret` (the app wrote it to our stdin), so a
+    program that grabs the port first cannot pass for it."""
+    return hmac.new(secret, PROOF_LABEL + challenge.encode(), "sha256").hexdigest()
+
+
+def proof_responder(secret: bytes):
+    def process_response(connection, request, response):
+        challenge = request.headers.get(CHALLENGE_HEADER)
+        if challenge and 32 <= len(challenge) <= 128 and challenge.isascii() and challenge.isalnum():
+            response.headers[PROOF_HEADER] = brain_proof(secret, challenge)
+
+    return process_response
+
+
+def read_secret(stream) -> bytes:
+    """The app's first stdin line: a hex secret of at least 32 bytes."""
+    line = stream.readline(512).strip()
+    try:
+        secret = bytes.fromhex(line.decode("ascii"))
+    except (UnicodeDecodeError, ValueError):
+        secret = b""
+    if len(secret) < 32:
+        raise ValueError("expected the app's brain secret on stdin")
+    return secret
+
+
+async def serve(host, port, cfg, secret: bytes | None = None):
     hub = Hub(cfg)
     path = socket_path(port)
-    async with listen(hub.websocket, host, port, max_size=8 << 20, origins=[None], logger=ws_logger()):
+    respond = proof_responder(secret) if secret else None
+    async with listen(
+        hub.websocket,
+        host,
+        port,
+        max_size=8 << 20,
+        origins=[None],
+        logger=ws_logger(),
+        process_response=respond,
+    ):
         if sys.platform == "win32":
             control = await _start_windows_control(hub, path)
         else:

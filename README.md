@@ -28,11 +28,13 @@ macOS 14 or later. Linux and Windows builds are planned ([help wanted](https://g
   <a href="https://github.com/walidboulanouar/freefall/releases/latest/download/Freefall-macOS.dmg"><img src="https://img.shields.io/badge/Download-Freefall%20for%20macOS-black?style=for-the-badge&logo=apple" alt="Download Freefall for macOS (DMG)"></a>
 </p>
 
-One line in Terminal (checks the SHA-256 before it installs anything, no sudo):
+One line in Terminal (checks the SHA-256 and the app's signature before it installs anything, no sudo):
 
 ```bash
 curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 ```
+
+The installer also requires Gatekeeper to accept the app (Developer ID and notarization). Until releases are notarized, opt in explicitly to installing an unnotarized build: `curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | FREEFALL_ALLOW_UNNOTARIZED=1 sh`.
 
 Homebrew:
 
@@ -53,7 +55,7 @@ open app/build/Freefall.app
 1. Drag Freefall to Applications and open it once. macOS says it cannot check it.
 2. Open System Settings > Privacy & Security and click **Open Anyway** (on macOS 14 you can instead right-click the app and choose **Open**).
 
-Once is enough. The one-line installer skips this step: it checks the download against the release's `SHA256SUMS` first and only then clears the quarantine flag on Freefall.app.
+Once is enough. The one-line installer checks the download against the release's `SHA256SUMS`, verifies the code signature and asks Gatekeeper; it clears the quarantine flag only when you opted in with `FREEFALL_ALLOW_UNNOTARIZED=1`.
 
 The app starts its own brain. Onboarding asks for three permissions, lets you pick a model and paste its key (saved in your login Keychain), tells you plainly what it will send and to whom (see [What leaves your computer](#what-leaves-your-computer)), then runs a **dry run**: Freefall plans steps on your real screen and shows where it would act, and clicks nothing. No key yet? Pick **Demo**, a scripted model that needs no key and no network.
 
@@ -213,7 +215,9 @@ Every ad-hoc build has a new signature, and macOS ties Screen Recording, Accessi
 
 When nothing answers at the brain URL (`ws://127.0.0.1:8765/v1/session` by default), the app starts the brain from this folder's `.venv` (or with `uv run`) using the model you picked, and stops it when you quit. The key you paste in onboarding or Settings is stored in your login Keychain and handed only to that brain process, as its environment: never over the network, never to files or logs. Saving a key or picking another model restarts that brain, so a pasted key works right away. If something is missing, the popover says what to run. The brain's log is `~/Library/Logs/Freefall/brain.log`.
 
-To run the brain yourself (another port, a remote machine, your own keys from the environment), start it first and the app uses it as is, or turn off "Start the brain automatically" in Settings. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`:
+The app proves it is talking to the brain it started: it hands that brain a one-time secret over its stdin, and the brain must answer an HMAC challenge in the WebSocket handshake before any frame is sent. If another process already holds the brain port while "Start the brain automatically" is on, the app refuses to connect and says so.
+
+To run the brain yourself (another port, a remote machine, your own keys from the environment), turn off "Start the brain automatically" in Settings and start it first; the app then uses it as is, without the handshake. Keys saved in the app are not sent to a brain you started; export them before `freefall serve`:
 
 ```bash
 freefall serve --provider openrouter:anthropic/claude-haiku-5.5 --decider openai:gpt-6-luna
@@ -429,7 +433,7 @@ A local model keeps it all on your Mac. Settings > Privacy switches between the 
 Freefall acts for you and stays out of your way, and you can always stop it:
 
 - **Background by default in the app.** It acts in your apps while your pointer stays put. Dry-run (plans, posts nothing) and Drive (real mouse and keyboard, its own opt-in in Settings) are one click away. The command line stays dry-run unless you pass `--live` and confirm.
-- **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first. Everything else runs without a prompt. Settings > Safety turns confirmations off entirely.
+- **Asks only before what you cannot undo.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, and so does pressing Return in a terminal app (Terminal, iTerm, Ghostty, ...), which would run a command. Everything else runs without a prompt. Settings > Safety turns confirmations off entirely.
 - **Esc twice stops everything.** Press it twice within one second; held keys are released. `--live` refuses to start if it cannot listen for this.
 - **Your input wins.** In the CLI and in the app's Drive and Dry-run modes, moving the mouse or typing stops the agent. In Background mode you keep working in other apps while it acts, and Esc twice still stops it. With a gamepad, head pointer or other assistive pointer, set Settings > Safety > Pointer tolerance to Assistive: pointer drift no longer counts as taking over, while a deliberate move, a click or a key still does.
 - **Passwords stay out.** Password and secure field values are never read or sent.

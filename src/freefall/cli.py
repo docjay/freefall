@@ -1378,6 +1378,15 @@ def cmd_serve(args):
     print(interpreter_line(), flush=True)
     for note in serve_notes(cfg):
         print(f"note: {note}", flush=True)
+    secret = None
+    if os.environ.get("FREEFALL_BRAIN_AUTH") == "stdin":
+        from .server import read_secret
+
+        try:
+            secret = read_secret(sys.stdin.buffer)
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
     if os.environ.get("FREEFALL_EXIT_WITH_APP") == "1":
         exit_with_app()
     from .audio import local_speech
@@ -1403,7 +1412,7 @@ def cmd_serve(args):
         flush=True,
     )
     try:
-        asyncio.run(serve(args.host, args.port, cfg))
+        asyncio.run(serve(args.host, args.port, cfg, secret))
     except OSError as exc:
         # 48 on macOS, 98 on Linux; Windows sockets report WSAEADDRINUSE (10048).
         if exc.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None)):

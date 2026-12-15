@@ -579,10 +579,13 @@ final class AppState: ObservableObject {
             switch outcome {
             case .started:
                 self.brainNote = nil
-                self.openSession(at: url)
+                self.openSession(at: url, secret: self.brain.secret)
             case .alreadyRunning:
-                self.brainNote = self.brain.running ? nil : self.externalBrainNote
-                self.openSession(at: url)
+                // Not our child: it could be any program, so it gets no screen and no input.
+                let why = BrainLaunch.portTakenMessage(port: BrainLaunch.localEndpoint(url.absoluteString)?.port ?? 0)
+                self.brainNote = why
+                self.status = .unreachable(why)
+                self.failPending(why)
             case .failed(let why):
                 self.brainNote = why
                 self.status = .unreachable(why)
@@ -634,10 +637,11 @@ final class AppState: ObservableObject {
         }
     }
 
-    func openSession(at url: URL) {
+    func openSession(at url: URL, secret: Data? = nil) {
         session?.close()
         var cfg = SessionConfig()
         cfg.brainURL = url
+        cfg.brainSecret = secret
         cfg.mode = effectiveMode
         cfg.driveConsent = driveConsent
         cfg.captureMode = captureMode

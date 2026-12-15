@@ -32,6 +32,7 @@ import Testing
         #expect(env["OPENAI_API_KEY"] == "inherited")  // an empty Keychain value never blanks the environment
         #expect(env["FREEFALL_APP_KEYS"] == "OPENROUTER_API_KEY")
         #expect(env["FREEFALL_EXIT_WITH_APP"] == "1" && env["PYTHONUNBUFFERED"] == "1" && env["PATH"] == "/usr/bin")
+        #expect(env["FREEFALL_BRAIN_AUTH"] == "stdin")
         #expect(BrainLaunch.childEnvironment(base: [:], keys: [:])["FREEFALL_APP_KEYS"] == "")
     }
 

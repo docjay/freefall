@@ -44,6 +44,7 @@ def run(tmp_path: Path, release: Path, dest: Path, **extra: str) -> subprocess.C
         "FREEFALL_RELEASE_URL": release.as_uri(),
         "FREEFALL_INSTALL_DIR": str(dest),
         "FREEFALL_NO_OPEN": "1",
+        "FREEFALL_ALLOW_UNNOTARIZED": "1",
         **extra,
     }
     return subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=120)
@@ -77,6 +78,8 @@ def mac_release(tmp_path):
     exe = app / "MacOS" / "Freefall"
     exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     exe.chmod(0o755)
+    # Ad-hoc signed like today's releases: intact, but Gatekeeper refuses it.
+    subprocess.run(["codesign", "-s", "-", "--force", str(src / "Freefall.app")], check=True, capture_output=True)
     release = tmp_path / "release"
     release.mkdir()
     subprocess.run(
@@ -237,3 +240,59 @@ def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "FREEFALL_OS": "Linux"}
     r = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "unrendered template" in r.stderr
+
+
+def test_unnotarized_app_needs_an_explicit_opt_in(tmp_path, mac_release):
+    write_sums(mac_release, {DMG: sha256(mac_release / DMG)})
+    dest = tmp_path / "Apps"
+    keep = dest / "Freefall.app" / "keep"
+    keep.mkdir(parents=True)
+    r = run(tmp_path, mac_release, dest, FREEFALL_ALLOW_UNNOTARIZED="0")
+    assert r.returncode != 0 and "not notarized" in r.stderr and "nothing was installed" in r.stderr.lower()
+    assert keep.exists() and sorted(p.name for p in dest.iterdir()) == ["Freefall.app"]
+    assert not mounted(tmp_path) and not leftovers(tmp_path)
+    r = run(tmp_path, mac_release, dest)
+    assert r.returncode == 0 and "not notarized" in r.stdout, r.stdout + r.stderr
+
+
+def test_tampered_signature_installs_nothing_even_when_allowed(tmp_path):
+    if not IS_MAC:
+        pytest.skip("needs macOS hdiutil")
+    src = tmp_path / "dmgroot"
+    exe = src / "Freefall.app" / "Contents" / "MacOS" / "Freefall"
+    exe.parent.mkdir(parents=True)
+    (src / "Freefall.app" / "Contents" / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleIdentifier": "test.freefall.fake", "CFBundleExecutable": "Freefall"})
+    )
+    exe.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    exe.chmod(0o755)
+    subprocess.run(["codesign", "-s", "-", "--force", str(src / "Freefall.app")], check=True, capture_output=True)
+    exe.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")  # changed after signing
+    release = tmp_path / "release"
+    release.mkdir()
+    subprocess.run(
+        [
+            "hdiutil",
+            "create",
+            "-quiet",
+            "-srcfolder",
+            str(src),
+            "-volname",
+            "Freefall",
+            "-format",
+            "UDZO",
+            "-ov",
+            str(release / DMG),
+        ],
+        check=True,
+        timeout=120,
+    )
+    try:
+        write_sums(release, {DMG: sha256(release / DMG)})
+        dest = tmp_path / "Apps"
+        r = run(tmp_path, release, dest)
+        assert r.returncode != 0 and "code signature is missing or broken" in r.stderr
+        assert not (dest / "Freefall.app").exists()
+        assert not mounted(tmp_path) and not leftovers(tmp_path)
+    finally:
+        detach_images_under(tmp_path)

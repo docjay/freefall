@@ -615,3 +615,54 @@ def test_push_to_talk_over_the_cap_says_so_and_sends_nothing(monkeypatch):
 
     asyncio.run(run())
     assert sent == []
+
+
+def test_brain_started_by_the_app_proves_it_knows_the_app_secret(monkeypatch):
+    """The app only trusts a local brain that answers its handshake challenge
+    with an HMAC of the secret it wrote to that brain's stdin."""
+    import hmac as hmac_mod
+    from pathlib import Path
+    from websockets.asyncio.client import connect
+    from websockets.asyncio.server import serve as listen
+    from freefall import server
+
+    secret = bytes(range(32))
+    challenge = "a1" * 32
+
+    async def run():
+        ready = asyncio.get_running_loop().create_future()
+
+        @asynccontextmanager
+        async def capture_port(*args, **kwargs):
+            async with listen(*args, **kwargs) as listener:
+                ready.set_result(listener.sockets[0].getsockname()[1])
+                yield listener
+
+        monkeypatch.setattr(server, "listen", capture_port)
+        monkeypatch.setattr(server, "socket_path", lambda port: Path(directory) / "test.sock")
+        task = asyncio.create_task(server.serve("127.0.0.1", 0, Config(), secret))
+        try:
+            uri = f"ws://127.0.0.1:{await asyncio.wait_for(ready, 5)}/v1/session"
+            async with connect(uri, proxy=None, additional_headers={"X-Freefall-Challenge": challenge}) as ws:
+                proof = ws.response.headers["X-Freefall-Proof"]
+            expected = hmac_mod.new(secret, b"freefall brain proof v1\n" + challenge.encode(), "sha256").hexdigest()
+            assert proof == expected
+            for bad in ("short", "x" * 200, "zz-" * 12):
+                async with connect(uri, proxy=None, additional_headers={"X-Freefall-Challenge": bad}) as ws:
+                    assert "X-Freefall-Proof" not in ws.response.headers
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    with socket_dir() as directory:
+        asyncio.run(run())
+
+
+def test_app_secret_on_stdin_must_be_long_hex():
+    from io import BytesIO as Raw
+    from freefall.server import read_secret
+
+    assert read_secret(Raw(b"ab" * 32 + b"\nrest")) == b"\xab" * 32
+    for bad in (b"", b"\n", b"ab" * 31 + b"\n", b"zz" * 32 + b"\n", "é".encode() * 40):
+        with pytest.raises(ValueError):
+            read_secret(Raw(bad))

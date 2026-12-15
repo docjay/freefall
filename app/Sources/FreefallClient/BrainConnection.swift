@@ -9,6 +9,9 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public var onMedia: ((MediaFrame) -> Void)?
     public var onOpen: (() -> Void)?
     public var onClose: ((String) -> Void)?
+    /// Set for a brain this app started: the handshake must prove it knows this.
+    public var brainSecret: Data?
+    var challenge: String?
     var task: URLSessionWebSocketTask?
     lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
     public private(set) var isOpen = false
@@ -18,7 +21,13 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     public init(url: URL) { self.url = url }
 
     public func connect() {
-        let t = session.webSocketTask(with: url)
+        var request = URLRequest(url: url)
+        if brainSecret != nil {
+            let c = BrainAuth.newChallenge()
+            challenge = c
+            request.setValue(c, forHTTPHeaderField: BrainAuth.challengeHeader)
+        }
+        let t = session.webSocketTask(with: request)
         t.maximumMessageSize = 16 << 20
         task = t
         t.resume()
@@ -66,6 +75,8 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
         }
     }
 
+    public static let impostor = "Something other than the brain Freefall started answered on the brain port, so nothing was sent to it. Quit whatever else uses that port, then reconnect."
+
     func closed(_ why: String) {
         guard isOpen || task != nil else { return }
         isOpen = false
@@ -74,6 +85,14 @@ public final class BrainConnection: NSObject, URLSessionWebSocketDelegate {
     }
 
     public func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        if let secret = brainSecret {
+            let proof = (webSocketTask.response as? HTTPURLResponse)?.value(forHTTPHeaderField: BrainAuth.proofHeader)
+            guard let c = challenge, BrainAuth.verify(proof: proof, secret: secret, challenge: c) else {
+                webSocketTask.cancel(with: .policyViolation, reason: nil)
+                closed(Self.impostor)
+                return
+            }
+        }
         isOpen = true
         DispatchQueue.main.async { self.onOpen?() }
     }

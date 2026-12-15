@@ -2,9 +2,10 @@
 
 Order of checks:
 1. Hard deny rules (dangerous shell text, typing into a terminal like `sudo`).
+   A blocklist cannot name every harmful command, so it is only a first line.
 2. Always-confirm rules (key combos that delete files, send shortcuts,
    typed text with a line break: it presses Return mid-text, which can send
-   a message).
+   a message, and Return in a terminal app: it runs whatever was typed).
 3. Decider `risk` score for mutating commands, with a timeout; the offline
    heuristic answers if the decider is slow or fails. The question asks only
    about irreversible, high-risk actions: sending a message or email,
@@ -85,6 +86,50 @@ WINDOWS_DENY_TEXT = re.compile(
 # Windows: Shift+Delete deletes files without the Recycle Bin. Like the macOS
 # list below, only deleting asks; locking, Run and closing an app do not.
 WINDOWS_CONFIRM_COMBOS = [{"shift", "forwarddelete"}]
+
+
+# Apps where Return runs the typed line as a shell command. Names as the
+# client reports the frontmost app (macOS localized names, Windows titles).
+TERMINAL_APPS = frozenset(
+    name.casefold()
+    for name in (
+        "Terminal",
+        "iTerm",
+        "iTerm2",
+        "Warp",
+        "Ghostty",
+        "Alacritty",
+        "kitty",
+        "WezTerm",
+        "Hyper",
+        "Tabby",
+        "Rio",
+        "Wave",
+        "Windows Terminal",
+        "Command Prompt",
+        "PowerShell",
+        "Windows PowerShell",
+        "cmd",
+        "Konsole",
+        "GNOME Terminal",
+        "xterm",
+        "Tilix",
+        "Terminator",
+    )
+)
+
+
+def is_terminal(app: str | None) -> bool:
+    return bool(app) and app.strip().removesuffix(".app").casefold() in TERMINAL_APPS
+
+
+def submits_line(cmd: Command) -> bool:
+    """Return going down: `press`/`hold` of it, or typed text with a line break."""
+    if cmd.verb == "press":
+        return "return" in cmd.args["keys"]
+    if cmd.verb == "hold":
+        return cmd.args.get("key") == "return"
+    return cmd.verb in TEXT_VERBS and has_line_break(cmd.args["text"])
 
 
 def normalize_for_deny(text: str) -> str:
@@ -438,6 +483,7 @@ class SafetyGate:
         under: str = "",
         targets: Sequence[dict] = (),
         held: Iterable[str] = (),
+        app: str | None = None,
     ) -> Verdict:
         """Rules + risk score, no user interaction. Safe to run concurrently for
         several streamed commands so risk latency overlaps model writing.
@@ -446,11 +492,16 @@ class SafetyGate:
         them (under a pixel click or the pointer, or with keyboard focus for
         Space and Return); element commands carry their own. `under`: the
         same as plain text (`button "Delete selected"`). `held`: keys earlier
-        planned lines hold down. Space or Return with no named focus asks:
-        the gate cannot tell a search field from a Send button."""
+        planned lines hold down. `app`: the app the input lands in, when
+        known. Space or Return with no named focus asks: the gate cannot tell
+        a search field from a Send button."""
         v = self.rule_check(cmd, held)
         if v is not None and v.action == "deny":
             return v
+        if is_terminal(app) and submits_line(cmd):
+            # On-screen text can steer the model; a typed line it then runs
+            # in a shell is past any blocklist, so the user sees it first.
+            return Verdict("confirm", f"runs a command in {app.strip()}")
         if v is None and self.needs_risk_check(cmd, held):
             score, ms, backend = await self.risk(cmd, frame, context, under, targets)
             floor = self.floor(cmd, under, targets)

@@ -4,18 +4,24 @@
 #   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 #
 # macOS 14+: downloads Freefall-macOS.dmg from the latest release of
-# https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release, copies
-# Freefall.app to /Applications (or ~/Applications when /Applications is not
-# writable), clears the download quarantine flag on that app only, and opens it.
+# https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release,
+# checks the app's code signature and asks Gatekeeper whether a Developer ID
+# signed and Apple notarized it (curl downloads skip Gatekeeper otherwise),
+# copies Freefall.app to /Applications (or ~/Applications when /Applications
+# is not writable), and opens it. A build that is not notarized installs only
+# with FREEFALL_ALLOW_UNNOTARIZED=1.
 # Linux: puts the AppImage in ~/.local/bin/freefall after the same check.
 # Windows: prints the MSI link.
 #
 # A checksum that is missing or does not match stops the script before
-# anything is mounted or installed. It never uses sudo.
+# anything is mounted or installed; a broken or unvouched signature stops it
+# before anything is replaced. It never uses sudo.
 #
 # Optional settings (environment):
 #   FREEFALL_INSTALL_DIR   where Freefall.app (macOS) or freefall (Linux) goes
 #   FREEFALL_NO_OPEN=1     do not open the app when done
+#   FREEFALL_ALLOW_UNNOTARIZED=1   install a macOS build that Gatekeeper does
+#                          not accept (ad-hoc signed), clearing its quarantine
 #   FREEFALL_RELEASE_URL   fetch release files from here instead (mirrors, tests)
 #   FREEFALL_OS, FREEFALL_ARCH   override uname (tests)
 set -eu
@@ -29,6 +35,7 @@ SUMS_NAME=SHA256SUMS
 TMP=""
 MNT=""
 STAGE=""
+UNVOUCHED=0
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -93,6 +100,22 @@ download_checked() {
   verify "$TMP/$1" "$1"
 }
 
+# check_app <app>: SHA256SUMS comes from the same release as the app, so it
+# only proves the download is intact. This asks Apple's question too.
+check_app() {
+  codesign --verify --deep --strict "$1" 2>/dev/null \
+    || fail "Freefall.app's code signature is missing or broken; nothing was installed"
+  if spctl --assess --type execute "$1" 2>/dev/null; then
+    say "Gatekeeper OK (Developer ID signed and notarized)"
+    UNVOUCHED=0
+    return
+  fi
+  [ "${FREEFALL_ALLOW_UNNOTARIZED:-0}" = 1 ] \
+    || fail "this Freefall.app is not notarized by Apple, so macOS cannot vouch for who built it. Nothing was installed. Install it anyway with FREEFALL_ALLOW_UNNOTARIZED=1 only if you trust this release."
+  say "warning: installing a Freefall.app that is not notarized (FREEFALL_ALLOW_UNNOTARIZED=1)"
+  UNVOUCHED=1
+}
+
 install_macos() {
   ver=$(sw_vers -productVersion 2>/dev/null || echo 0)
   major=${ver%%.*}
@@ -123,14 +146,17 @@ install_macos() {
   ditto "$MNT/Freefall.app" "$STAGE" || fail "could not copy Freefall.app to $DEST"
   hdiutil detach -quiet "$MNT" >/dev/null 2>&1 || hdiutil detach -force -quiet "$MNT" >/dev/null 2>&1 || true
   MNT=""
+  check_app "$STAGE"
 
   if [ -e "$DEST/Freefall.app" ]; then
     rm -rf "$DEST/Freefall.app" || fail "could not replace $DEST/Freefall.app"
   fi
   mv "$STAGE" "$DEST/Freefall.app" || fail "could not move Freefall.app into $DEST"
   STAGE=""
-  # Only this app, and only after its checksum matched.
-  xattr -dr com.apple.quarantine "$DEST/Freefall.app" 2>/dev/null || true
+  if [ "$UNVOUCHED" = 1 ]; then
+    # The user opted in: only this app, after its checksum and signature checks.
+    xattr -dr com.apple.quarantine "$DEST/Freefall.app" 2>/dev/null || true
+  fi
   say "Installed $DEST/Freefall.app"
 
   if pgrep -x Freefall >/dev/null 2>&1; then

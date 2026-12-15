@@ -11,7 +11,7 @@ import FreefallCore
 /// (its stdin closes), so a crash never leaves a brain with stale keys behind.
 public final class BrainProcess {
     public enum Outcome: Equatable {
-        case alreadyRunning  // someone else's brain answered; we use it as is
+        case alreadyRunning  // something we did not start answers there
         case started
         case failed(String)  // plain words for the UI
     }
@@ -22,6 +22,9 @@ public final class BrainProcess {
     /// The command of the brain this object started last (nil before the first start).
     public private(set) var lastCommand: BrainLaunch.Command?
     private(set) var keysPrint: Int?
+    /// What the brain we started must prove on every handshake (BrainAuth);
+    /// nil when we run none. It reaches the child only through its stdin.
+    public private(set) var secret: Data?
     private var stdinPipe: Pipe?
     public var startTimeout: TimeInterval = 25
     /// Overrides for tests; the app uses the defaults.
@@ -138,7 +141,19 @@ public final class BrainProcess {
         } catch {
             return .failed("Could not start the brain (\(cmd.executable)): \(error.localizedDescription)")
         }
+        let key = BrainAuth.newSecret()
+        // A child that already exited must fail the write, not kill the app with SIGPIPE.
+        _ = fcntl(pipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        do {
+            try pipe.fileHandleForWriting.write(contentsOf: Data((BrainAuth.hex(key) + "\n").utf8))
+        } catch {
+            process = p
+            stdinPipe = pipe
+            stopNow()
+            return .failed("Could not hand the brain its connection secret: \(error.localizedDescription)")
+        }
         process = p
+        secret = key
         spec = providerSpec
         args = arguments
         keysPrint = BrainLaunch.fingerprint(keys)
@@ -177,6 +192,7 @@ public final class BrainProcess {
         try? stdinPipe?.fileHandleForWriting.close()
         stdinPipe = nil
         process = nil
+        secret = nil
         spec = nil
         args = []
         keysPrint = nil

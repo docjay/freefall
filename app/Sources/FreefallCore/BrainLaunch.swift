@@ -85,13 +85,15 @@ public enum BrainLaunch {
     /// the WebSocket), plus the key names (never values) so the brain can say
     /// where its key came from, plus the exit-with-app switch: the brain quits
     /// when the app closes its stdin, so a crashed app never leaves a brain
-    /// with stale keys behind.
+    /// with stale keys behind, and the switch that makes it read its BrainAuth
+    /// secret from stdin.
     public static func childEnvironment(base: [String: String], keys: [String: String]) -> [String: String] {
         var env = base
         let given = keys.filter { !$0.value.isEmpty }
         for (k, v) in given { env[k] = v }
         env["FREEFALL_APP_KEYS"] = given.keys.sorted().joined(separator: ",")
         env["FREEFALL_EXIT_WITH_APP"] = "1"
+        env["FREEFALL_BRAIN_AUTH"] = "stdin"  // first stdin line: the secret it proves (BrainAuth)
         env["PYTHONUNBUFFERED"] = "1"
         return env
     }
@@ -109,6 +111,12 @@ public enum BrainLaunch {
 
     /// Plain words when the app talks to a brain it did not start: keys saved
     /// in the app are not pushed to it.
+    /// Auto-start is on but something we did not start holds the port.
+    public static func portTakenMessage(port: Int) -> String {
+        "Another program is using port \(port), so Freefall did not connect: it only shares your screen with a brain it started. "
+            + "Quit that program (see `lsof -iTCP:\(port) -sTCP:LISTEN`), or turn off Start the brain automatically to use a brain you run yourself."
+    }
+
     public static func externalBrainNote(brainURL: String, provider name: String, keySaved: Bool) -> String {
         let p = provider(named: name)
         var note = "Using the brain already running at \(brainURL)."

@@ -10,10 +10,12 @@ Please report privately to the maintainers (open a private security advisory on 
 
 - **Disclosure first.** The app streams the whole screen to the model you pick by default and says so on one screen, accepted once, before any frame is sent; the menu bar shows what is sent and to whom while it runs. Private mode sends one app only. The command line injects nothing unless you pass `--live` and confirm at the prompt.
 - **Kill switch.** Esc twice within 1 s stops the run and releases held keys. Real mouse or keyboard input pauses the agent. `--live` refuses to start if the listen-only input tap cannot be installed.
-- **Confirmation for irreversible actions.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first (the user can turn confirmations off). See the Safety section of the README.
+- **Confirmation for irreversible actions.** Sending a message or email, deleting, purchases and payments, and entering credentials ask first, as does pressing Return in a terminal app (the user can turn confirmations off). See the Safety section of the README.
 - **Passwords stay out.** Password and secure text field values are never read or sent.
 - **No remote telemetry.** Timing logs are local JSONL files under `runs/`. Nothing is sent anywhere except the model and decision providers you configure.
 - **No keys on disk.** Keys are read from environment variables at call time. Config files only name the variable. Logs record variable names, never values. Provider error messages are reduced to the error text.
+- **Authenticated local brain.** A brain the app starts receives a one-time secret over stdin and must answer an HMAC-SHA256 challenge in the WebSocket upgrade response; the app disconnects otherwise. With auto-start on, the app refuses a brain it did not start.
+- **Verified installs.** `install.sh` checks `SHA256SUMS`, `codesign --verify --deep --strict` and Gatekeeper before replacing an install; unnotarized builds need `FREEFALL_ALLOW_UNNOTARIZED=1`.
 - **Pinned dependencies.** Exact versions in `pyproject.toml`.
 
 ## What you should know
